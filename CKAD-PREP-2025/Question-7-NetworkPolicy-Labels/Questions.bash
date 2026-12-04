@@ -1,29 +1,27 @@
 # Question 7 - NetworkPolicies and Pod labels
 
 # Context:
-# In the namespace network-demo, the Pods frontend, backend and database must
-# communicate in the chain:
+# In the namespace network-demo there are three Pods: front, db and newpod.
+# Four NetworkPolicies already exist and are correct:
 #
-#   frontend  ->  backend  ->  database
+#   deny-all, allow-all, front-policy, db-policy
 #
-# Three NetworkPolicies already exist and are correct. Right now they do not
-# protect anything.
+# Right now newpod cannot talk to anything.
 
 # Task:
-# 1. Inspect the NetworkPolicies and compare their selectors with the labels
-#    of the Pods.
+# 1. Inspect the NetworkPolicies and find out which labels they select.
 #
-# 2. Fix the Pod labels so the policies select the intended Pods: frontend may
-#    reach backend, backend may reach database, and frontend may NOT reach
-#    database directly.
+# 2. Change the labels of the Pod newpod so that:
+#      - newpod can reach front, and front can reach newpod
+#      - newpod can reach db, and db can reach newpod
 #
-# 3. Do not create, modify or delete any NetworkPolicy, and do not recreate
-#    the Pods with other names.
+# 3. Do not create, modify or delete any NetworkPolicy, do not change the
+#    labels of front and db, and do not recreate the Pods with other names.
 
 # Verify:
 #   kubectl get pods -n network-demo --show-labels
-#   BACKEND=$(kubectl get pod backend -n network-demo -o jsonpath='{.status.podIP}')
-#   kubectl exec -n network-demo frontend -- wget -qO- -T 3 http://$BACKEND
+#   FRONT=$(kubectl get pod front -n network-demo -o jsonpath='{.status.podIP}')
+#   kubectl exec -n network-demo newpod -- wget -qO- -T 3 http://$FRONT
 
 # Documentation Reference
 # Tip: Navigate the documentation manually to build familiarity with its structure

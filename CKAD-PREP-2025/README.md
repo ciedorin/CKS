@@ -114,7 +114,7 @@ Here everything is one cluster: just use the namespace named in the task.
 | 4 | ServiceAccount fix | Pick the least privilege SA from existing Roles / RoleBindings |
 | 5 | Podman build & save | Build an image from a Dockerfile, save it as a tarball |
 | 6 | Canary deployment | Split traffic 8:2 between two Deployments behind one Service |
-| 7 | NetworkPolicy labels | Fix Pod labels so existing policies allow frontend → backend → database |
+| 7 | NetworkPolicy labels | Label a Pod so existing deny-all / allow policies let it talk to two other Pods |
 | 8 | Broken Deployment manifest | `apps/v1`, missing selector, selector vs. template labels |
 | 9 | Rolling update & rollback | `kubectl set image`, `rollout status`, `rollout undo` |
 | 10 | Readiness probe | `httpGet` probe with delay and period |

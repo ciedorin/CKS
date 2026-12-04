@@ -29,21 +29,18 @@ HELPER="$(mktemp)"
 cat > "$HELPER" <<'PY'
 import json, subprocess, sys
 
-def ingress_from(role):
-    return [{"from": [{"podSelector": {"matchLabels": {"role": role}}}],
-             "ports": [{"protocol": "TCP", "port": 80}]}]
+def both_ways(key):
+    sel = [{"podSelector": {"matchLabels": {key: "true"}}}]
+    return {"policyTypes": ["Ingress", "Egress"],
+            "ingress": [{"from": sel}], "egress": [{"to": sel}]}
 
 EXPECTED = {
-    "database-policy": {"podSelector": {"matchLabels": {"role": "database"}},
-                        "policyTypes": ["Ingress"], "ingress": ingress_from("backend")},
-    "backend-policy":  {"podSelector": {"matchLabels": {"role": "backend"}},
-                        "policyTypes": ["Ingress"], "ingress": ingress_from("frontend")},
-    "frontend-policy": {"podSelector": {"matchLabels": {"role": "frontend"}},
-                        "policyTypes": ["Egress"],
-                        "egress": [{"to": [{"podSelector": {"matchLabels": {"role": "backend"}}}],
-                                    "ports": [{"protocol": "TCP", "port": 80}]},
-                                   {"ports": [{"protocol": "UDP", "port": 53},
-                                              {"protocol": "TCP", "port": 53}]}]},
+    "deny-all":     {"podSelector": {}, "policyTypes": ["Ingress", "Egress"]},
+    "allow-all":    {"podSelector": {"matchLabels": {"allow-access": "true"}},
+                     "policyTypes": ["Ingress", "Egress"],
+                     "ingress": [{}], "egress": [{}]},
+    "front-policy": dict(podSelector={"matchLabels": {"app": "front"}}, **both_ways("front-access")),
+    "db-policy":    dict(podSelector={"matchLabels": {"app": "db"}}, **both_ways("db-access")),
 }
 
 r = subprocess.run(["kubectl", "get", "networkpolicy", "-n", "network-demo", "-o", "json"],
@@ -62,38 +59,58 @@ can_reach() {
   ip="$(pod_ip "$2")"
   [[ -n "$ip" ]] && kubectl exec -n network-demo "$1" -- wget -qO- -T 3 "http://$ip" >/dev/null 2>&1
 }
-export -f pod_ip can_reach
+# The CNI needs a few seconds to apply a policy after a label change:
+# retry before deciding.
+reaches_eventually() {
+  local i
+  for i in 1 2 3 4 5; do can_reach "$1" "$2" && return 0; sleep 2; done
+  return 1
+}
+blocked_eventually() {
+  local i
+  [[ -n "$(pod_ip "$2")" ]] || return 1
+  for i in 1 2 3 4 5; do can_reach "$1" "$2" || return 0; sleep 2; done
+  return 1
+}
+labels_are() {
+  [[ "$(kubectl get pod "$1" -n network-demo -o jsonpath='{.metadata.labels}')" == "$2" ]]
+}
+export -f pod_ip can_reach reaches_eventually blocked_eventually labels_are
 
-check "the three NetworkPolicies exist and are unchanged (none added or removed)" \
+check "the four NetworkPolicies exist and are unchanged (none added or removed)" \
   python3 "$HELPER"
 
-for pair in frontend:frontend backend:backend database:database; do
-  pod="${pair%%:*}"; role="${pair##*:}"
-  check "Pod '$pod' exists and is labelled role=$role" \
-    bash -c "[[ \"\$(kubectl get pod $pod -n $NS -o jsonpath='{.metadata.labels.role}')\" == '$role' ]]"
-  check "role=$role selects exactly the Pod '$pod'" \
-    bash -c "[[ \"\$(kubectl get pods -n $NS -l role=$role -o jsonpath='{.items[*].metadata.name}')\" == '$pod' ]]"
-done
+check "Pod 'front' still has only its original label app=front" \
+  labels_are front '{"app":"front"}'
+
+check "Pod 'db' still has only its original label app=db" \
+  labels_are db '{"app":"db"}'
+
+check "Pod 'newpod' exists" \
+  kubectl get pod newpod -n "$NS"
 
 check "all three Pods are Running" \
-  kubectl wait --for=condition=Ready pod/frontend pod/backend pod/database -n "$NS" --timeout=60s
+  kubectl wait --for=condition=Ready pod/front pod/db pod/newpod -n "$NS" --timeout=60s
 
-check "frontend can reach backend" \
-  bash -c 'can_reach frontend backend'
+check "newpod can reach front" \
+  bash -c 'reaches_eventually newpod front'
 
-check "backend can reach database" \
-  bash -c 'can_reach backend database'
+check "front can reach newpod" \
+  bash -c 'reaches_eventually front newpod'
 
-check "frontend can NOT reach database directly" \
-  bash -c '[[ -n "$(pod_ip database)" ]] && ! can_reach frontend database'
+check "newpod can reach db" \
+  bash -c 'reaches_eventually newpod db'
 
-check "database can NOT reach backend (backend only accepts frontend)" \
-  bash -c '[[ -n "$(pod_ip backend)" ]] && ! can_reach database backend'
+check "db can reach newpod" \
+  bash -c 'reaches_eventually db newpod'
+
+check "front can still NOT reach db (the policies were not bypassed)" \
+  bash -c 'blocked_eventually front db'
 
 rm -f "$HELPER"
 
 echo ""
 echo "Results: $PASS/$TOTAL passed, $FAIL failed"
 [[ $FAIL -eq 0 ]] && echo "All checks passed!" || echo "Some checks failed."
-echo "(The 'can NOT reach' checks need a CNI that enforces NetworkPolicies.)"
+echo "(The 'can NOT reach' check needs a CNI that enforces NetworkPolicies.)"
 exit $FAIL

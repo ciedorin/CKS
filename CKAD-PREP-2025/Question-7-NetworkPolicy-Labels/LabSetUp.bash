@@ -7,8 +7,8 @@ echo "NOTE: needs a CNI that enforces NetworkPolicies (Calico, Cilium, Canal...)
 kubectl delete namespace network-demo --ignore-not-found --wait=true
 kubectl create namespace network-demo
 
-echo "Creating Pods frontend, backend, database (with the wrong labels)..."
-for pair in frontend:front backend:back database:db; do
+echo "Creating Pods front, db and newpod..."
+for pair in front:front db:db newpod:newpod; do
   name="${pair%%:*}"; label="${pair##*:}"
   kubectl apply -n network-demo -f - <<YAML
 apiVersion: v1
@@ -32,67 +32,76 @@ kubectl apply -n network-demo -f - <<'YAML'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: database-policy
+  name: deny-all
   namespace: network-demo
 spec:
-  podSelector:
-    matchLabels:
-      role: database
+  podSelector: {}
   policyTypes:
   - Ingress
-  ingress:
-  - from:
-    - podSelector:
-        matchLabels:
-          role: backend
-    ports:
-    - protocol: TCP
-      port: 80
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: backend-policy
-  namespace: network-demo
-spec:
-  podSelector:
-    matchLabels:
-      role: backend
-  policyTypes:
-  - Ingress
-  ingress:
-  - from:
-    - podSelector:
-        matchLabels:
-          role: frontend
-    ports:
-    - protocol: TCP
-      port: 80
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: frontend-policy
-  namespace: network-demo
-spec:
-  podSelector:
-    matchLabels:
-      role: frontend
-  policyTypes:
   - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-all
+  namespace: network-demo
+spec:
+  podSelector:
+    matchLabels:
+      allow-access: "true"
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - {}
+  egress:
+  - {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: front-policy
+  namespace: network-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: front
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          front-access: "true"
   egress:
   - to:
     - podSelector:
         matchLabels:
-          role: backend
-    ports:
-    - protocol: TCP
-      port: 80
-  - ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
+          front-access: "true"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-policy
+  namespace: network-demo
+spec:
+  podSelector:
+    matchLabels:
+      app: db
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          db-access: "true"
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          db-access: "true"
 YAML
 
 kubectl wait --for=condition=Ready pod --all -n network-demo --timeout=120s || true
@@ -100,5 +109,5 @@ kubectl wait --for=condition=Ready pod --all -n network-demo --timeout=120s || t
 echo ""
 echo "[OK] Question 7 lab setup complete."
 echo "   - Namespace: network-demo"
-echo "   - Pods: frontend (app=front), backend (app=back), database (app=db)"
-echo "   - NetworkPolicies: frontend-policy, backend-policy, database-policy"
+echo "   - Pods: front (app=front), db (app=db), newpod (app=newpod)"
+echo "   - NetworkPolicies: deny-all, allow-all, front-policy, db-policy"

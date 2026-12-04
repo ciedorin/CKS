@@ -3,25 +3,31 @@
 # Step 1 - which labels do the policies expect?
 kubectl get networkpolicy -n network-demo
 kubectl describe networkpolicy -n network-demo
-#   database-policy: pods role=database, ingress only from role=backend
-#   backend-policy:  pods role=backend,  ingress only from role=frontend
-#   frontend-policy: pods role=frontend, egress only to role=backend (+ DNS)
+#   deny-all:     every Pod, no ingress and no egress
+#   allow-all:    Pods allow-access=true may send and receive anything
+#   front-policy: Pod app=front talks only to/from Pods front-access=true
+#   db-policy:    Pod app=db    talks only to/from Pods db-access=true
+#
+# A connection needs BOTH sides to allow it: egress on the sender AND
+# ingress on the receiver. So newpod needs:
+#   allow-access=true  -> newpod's own ingress and egress are open
+#   front-access=true  -> front accepts newpod and may send to it
+#   db-access=true     -> db accepts newpod and may send to it
 
 kubectl get pods -n network-demo --show-labels
-#   frontend app=front, backend app=back, database app=db  -> no role labels
 
-# Step 2 - label the Pods (labels can be changed on a running Pod)
-kubectl label pod frontend -n network-demo role=frontend
-kubectl label pod backend  -n network-demo role=backend
-kubectl label pod database -n network-demo role=database
+# Step 2 - label newpod (labels can be changed on a running Pod)
+kubectl label pod newpod -n network-demo allow-access=true front-access=true db-access=true
 
-kubectl get pods -n network-demo -L role
+kubectl get pods -n network-demo --show-labels
 
-# Step 3 - test the chain
+# Step 3 - test in both directions
 NS=network-demo
-BACKEND=$(kubectl get pod backend -n $NS -o jsonpath='{.status.podIP}')
-DATABASE=$(kubectl get pod database -n $NS -o jsonpath='{.status.podIP}')
+ip() { kubectl get pod "$1" -n $NS -o jsonpath='{.status.podIP}'; }
+reach() { kubectl exec -n $NS "$1" -- wget -qO- -T 3 "http://$(ip "$2")" >/dev/null 2>&1; }
 
-kubectl exec -n $NS frontend -- wget -qO- -T 3 http://$BACKEND  >/dev/null && echo "frontend -> backend  OK"
-kubectl exec -n $NS backend  -- wget -qO- -T 3 http://$DATABASE >/dev/null && echo "backend  -> database OK"
-kubectl exec -n $NS frontend -- wget -qO- -T 3 http://$DATABASE >/dev/null || echo "frontend -> database blocked (expected)"
+reach newpod front && echo "newpod -> front  OK"
+reach front newpod && echo "front  -> newpod OK"
+reach newpod db    && echo "newpod -> db     OK"
+reach db newpod    && echo "db     -> newpod OK"
+reach front db     || echo "front  -> db     blocked (expected)"
